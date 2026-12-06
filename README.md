@@ -7,6 +7,10 @@ with the necessary dependencies to run and test this app:
 
     % ./bin/setup
 
+Copy the example environment file:
+
+    % cp .env.example .env
+
 It assumes you have a machine equipped with Ruby, Postgres, etc. If not, set up
 your machine with [this script].
 
