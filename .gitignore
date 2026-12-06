@@ -13,3 +13,4 @@
 /tmp/*
 
 /backlog.md
+/.env
