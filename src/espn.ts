@@ -1,7 +1,7 @@
 const SCOREBOARD_URL =
 	"https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard";
 const LEADERBOARD_URL =
-	"https://site.web.api.espn.com/apis/site/v2/sports/golf/leaderboard";
+	"https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard";
 const CACHE_TTL_SECONDS = 60;
 const FETCH_TIMEOUT_MS = 8000;
 
