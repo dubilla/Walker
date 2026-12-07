@@ -3,6 +3,8 @@ const SCOREBOARD_URL =
 const LEADERBOARD_URL =
 	"https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard";
 const CACHE_TTL_SECONDS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const FIRST_SEASON = 2001;
 const FETCH_TIMEOUT_MS = 8000;
 
 export type TournamentStatus = "scheduled" | "in_progress" | "final";
@@ -115,6 +117,46 @@ export function parseScoreboard(data: unknown): Tournament[] {
 	});
 }
 
+export function parseSeason(data: unknown, season: number): Tournament[] {
+	const root = obj(data, "scoreboard");
+	const league = obj(arr(root.leagues, "leagues")[0], "leagues[0]");
+	const calendar = arr(league.calendar ?? [], "leagues[0].calendar");
+	if (root.season === undefined && calendar.length === 0) return [];
+	const year = obj(root.season, "season").year;
+	if (year !== season) {
+		throw new EspnError(`Asked for season ${season}, got ${String(year)}`);
+	}
+	return calendar.map((raw, i) => {
+		const path = `calendar[${i}]`;
+		const entry = obj(raw, path);
+		const startDate = str(entry.startDate, `${path}.startDate`);
+		const endDate = str(entry.endDate, `${path}.endDate`);
+		return {
+			id: str(entry.id, `${path}.id`),
+			name: str(entry.label, `${path}.label`),
+			startDate,
+			endDate,
+			status: statusFromDates(startDate, endDate, path),
+		};
+	});
+}
+
+function statusFromDates(
+	startDate: string,
+	endDate: string,
+	path: string,
+): TournamentStatus {
+	const start = Date.parse(startDate);
+	const end = Date.parse(endDate);
+	if (Number.isNaN(start) || Number.isNaN(end)) {
+		throw new EspnError(`Invalid dates at ${path}`);
+	}
+	const now = Date.now();
+	if (now < start) return "scheduled";
+	if (now < end + DAY_MS) return "in_progress";
+	return "final";
+}
+
 function parseCompetitor(
 	raw: unknown,
 	path: string,
@@ -213,6 +255,25 @@ async function fetchJson(url: string): Promise<unknown> {
 
 export async function getTournaments(): Promise<Tournament[]> {
 	return parseScoreboard(await fetchJson(SCOREBOARD_URL));
+}
+
+export async function getSeason(season: number): Promise<Tournament[]> {
+	if (season < FIRST_SEASON) return [];
+	const tournaments = parseSeason(
+		await fetchJson(`${SCOREBOARD_URL}?dates=${season}0101`),
+		season,
+	);
+	const first = tournaments[0];
+	const last = tournaments.at(-1);
+	const now = Date.now();
+	const seasonIsCurrent =
+		first !== undefined &&
+		last !== undefined &&
+		now >= Date.parse(first.startDate) - 7 * DAY_MS &&
+		now <= Date.parse(last.endDate) + 7 * DAY_MS;
+	if (!seasonIsCurrent) return tournaments;
+	const live = new Map((await getTournaments()).map((t) => [t.id, t]));
+	return tournaments.map((t) => live.get(t.id) ?? t);
 }
 
 export async function getLeaderboard(id: string): Promise<Leaderboard | null> {

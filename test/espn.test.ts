@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	EspnError,
 	parseLeaderboard,
 	parseScoreboard,
+	parseSeason,
 	UnsupportedFormatError,
 } from "../src/espn";
 import hero from "./fixtures/leaderboard-hero-2026.json";
@@ -10,6 +11,7 @@ import masters from "./fixtures/leaderboard-masters-2026.json";
 import sentry from "./fixtures/leaderboard-sentry-2027-scheduled.json";
 import zurich from "./fixtures/leaderboard-zurich-2026.json";
 import scoreboard from "./fixtures/scoreboard.json";
+import season2025 from "./fixtures/season-2025.json";
 
 type Fixture = typeof hero;
 
@@ -177,6 +179,72 @@ describe("parseLeaderboard", () => {
 			parseLeaderboard({
 				events: [{ id: "1", competitions: [{ competitors: "nope" }] }],
 			}),
+		).toThrow(EspnError);
+	});
+});
+
+describe("parseSeason", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("lists the season's calendar", () => {
+		vi.useFakeTimers({ now: new Date("2026-12-06T00:00Z") });
+		const season = parseSeason(season2025, 2025);
+		expect(season).toHaveLength(49);
+		expect(season[0]).toEqual({
+			id: "401703489",
+			name: "The Sentry",
+			startDate: "2025-01-02T08:00Z",
+			endDate: "2025-01-05T08:00Z",
+			status: "final",
+		});
+		expect(season.every((t) => t.status === "final")).toBe(true);
+	});
+
+	it("derives status from the event dates", () => {
+		const houstonOpen = (now: string) => {
+			vi.useFakeTimers({ now: new Date(now) });
+			return parseSeason(season2025, 2025).find((t) => t.id === "401703502")
+				?.status;
+		};
+		expect(houstonOpen("2025-03-26T12:00Z")).toBe("scheduled");
+		expect(houstonOpen("2025-03-28T12:00Z")).toBe("in_progress");
+		expect(houstonOpen("2025-03-31T03:00Z")).toBe("in_progress");
+		expect(houstonOpen("2025-03-31T08:00Z")).toBe("final");
+	});
+
+	it("returns nothing for a season ESPN has no data for", () => {
+		expect(
+			parseSeason({ leagues: [{ calendar: [] }], events: [] }, 2000),
+		).toEqual([]);
+		expect(parseSeason({ leagues: [{}], events: [] }, 2000)).toEqual([]);
+	});
+
+	it("rejects a response for a different season", () => {
+		expect(() => parseSeason(season2025, 2024)).toThrow(EspnError);
+		const stringYear = { ...season2025, season: { year: "2025" } };
+		expect(() => parseSeason(stringYear, 2025)).toThrow(EspnError);
+	});
+
+	it("rejects an unexpected shape", () => {
+		expect(() =>
+			parseSeason({ season: { year: 2025 }, leagues: [] }, 2025),
+		).toThrow(EspnError);
+		expect(() =>
+			parseSeason(
+				{
+					season: { year: 2025 },
+					leagues: [
+						{
+							calendar: [
+								{ id: "1", label: "X", startDate: "soon", endDate: "later" },
+							],
+						},
+					],
+				},
+				2025,
+			),
 		).toThrow(EspnError);
 	});
 });
