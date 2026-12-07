@@ -1,32 +1,78 @@
 # Walker
 
-## Getting Started
+Live PGA Tour leaderboards as JSON. Walker reads ESPN's public golf feeds, reshapes them into a small, stable format, and serves them from Cloudflare Workers.
 
-After you have cloned this repo, run this setup script to set up your machine
-with the necessary dependencies to run and test this app:
+## Endpoints
 
-    % ./bin/setup
+### `GET /tournaments`
 
-Copy the example environment file:
+This week's PGA Tour events.
 
-    % cp .env.example .env
+```json
+[
+  {
+    "id": "401850982",
+    "name": "Hero World Challenge",
+    "startDate": "2026-12-03T05:00Z",
+    "endDate": "2026-12-06T05:00Z",
+    "status": "final"
+  }
+]
+```
 
-It assumes you have a machine equipped with Ruby, Postgres, etc. If not, set up
-your machine with [this script].
+`status` is `scheduled`, `in_progress` or `final`.
 
-[this script]: https://github.com/thoughtbot/laptop
+### `GET /tournaments/:id`
 
-After setting up, you can run the application using [Heroku Local]:
+One event's leaderboard, in leaderboard order. Ids are ESPN event ids, so past events work too. A scheduled event returns an empty `competitors` list until the field is posted. Team events, such as the Zurich Classic, list each team as one competitor named "A. Player / B. Player".
 
-    % heroku local
+```json
+{
+  "id": "401811941",
+  "name": "Masters Tournament",
+  "startDate": "2026-04-09T04:00Z",
+  "endDate": "2026-04-12T04:00Z",
+  "status": "final",
+  "major": true,
+  "competitors": [
+    {
+      "name": "Rory McIlroy",
+      "position": "1",
+      "score": "-12",
+      "scoreToPar": -12,
+      "status": "finished",
+      "thru": 18
+    }
+  ]
+}
+```
 
-[Heroku Local]: https://devcenter.heroku.com/articles/heroku-local
+- `position` is the leaderboard position (`"1"`, `"T3"`). It is `null` for players who missed the cut, withdrew or were disqualified.
+- `score` is the display score (`"-12"`, `"E"`, `"+3"`). `scoreToPar` is the same score as a number. Both are `null` when there is no score, such as for a player who did not start.
+- `status` is `active`, `finished`, `cut`, `wd` or `dq`. `finished` means the player has completed their current round, so during an event it can mean done for the day. Players who did not start are reported as `wd`.
+- `thru` is holes completed in the current round. It is `null` for players no longer in the field.
 
-## Guidelines
+### Errors
 
-Use the following guides for getting things done, programming well, and
-programming in style.
+Errors are JSON: `{ "error": "..." }`. An unknown tournament returns `404`. Formats Walker can't represent as a leaderboard, such as the Presidents Cup's match play, return `501`. If ESPN is down or changes its format, Walker returns `502`.
 
-* [Protocol](http://github.com/thoughtbot/guides/blob/master/protocol)
-* [Best Practices](http://github.com/thoughtbot/guides/blob/master/best-practices)
-* [Style](http://github.com/thoughtbot/guides/blob/master/style)
+Responses from ESPN are cached at the edge for 60 seconds.
+
+## Running locally
+
+Requires Node 24+.
+
+```sh
+npm install
+npm run dev        # http://localhost:8788, logs to logs/dev.log
+```
+
+```sh
+npm run typecheck
+npm run lint       # Biome; npm run format to fix
+npm test           # Vitest in the Workers runtime, against recorded fixtures
+```
+
+## Deploying
+
+Pushes to `main` deploy via GitHub Actions. The repo needs `CLOUDFLARE_API_TOKEN` (from the "Edit Cloudflare Workers" token template) and `CLOUDFLARE_ACCOUNT_ID` secrets. To deploy by hand, run `npx wrangler login` and then `npm run deploy`.
