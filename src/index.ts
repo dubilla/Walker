@@ -2,7 +2,9 @@ import { Hono } from "hono";
 import {
 	EspnError,
 	getLeaderboard,
+	getSeason,
 	getTournaments,
+	type TournamentStatus,
 	UnsupportedFormatError,
 } from "./espn";
 
@@ -12,12 +14,42 @@ app.get("/", (c) =>
 	c.json({
 		name: "Walker",
 		description: "Live PGA Tour leaderboards as JSON",
-		endpoints: ["/tournaments", "/tournaments/:id"],
+		endpoints: [
+			"/tournaments",
+			"/tournaments?season=YYYY",
+			"/tournaments?status=scheduled|in_progress|final",
+			"/tournaments/:id",
+		],
 	}),
 );
 
+const STATUSES = Object.keys({
+	scheduled: true,
+	in_progress: true,
+	final: true,
+} satisfies Record<TournamentStatus, true>);
+
 app.get("/tournaments", async (c) => {
-	return c.json(await getTournaments());
+	const season = c.req.query("season");
+	const status = c.req.query("status");
+	if (season !== undefined && !/^\d{4}$/.test(season)) {
+		return c.json({ error: "season must be a four-digit year" }, 400);
+	}
+	if (status !== undefined && !STATUSES.includes(status)) {
+		return c.json(
+			{ error: `status must be one of ${STATUSES.join(", ")}` },
+			400,
+		);
+	}
+	const tournaments =
+		season === undefined
+			? await getTournaments()
+			: await getSeason(Number(season));
+	return c.json(
+		status === undefined
+			? tournaments
+			: tournaments.filter((t) => t.status === status),
+	);
 });
 
 app.get("/tournaments/:id", async (c) => {
