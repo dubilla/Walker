@@ -2,7 +2,9 @@ const SCOREBOARD_URL =
 	"https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard";
 const LEADERBOARD_URL =
 	"https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard";
-const CACHE_TTL_SECONDS = 60;
+const LIVE_TTL_SECONDS = 60;
+const LEADERBOARD_TTL_SECONDS = 30;
+const SETTLED_TTL_SECONDS = 24 * 60 * 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const FIRST_SEASON = 2001;
 const FETCH_TIMEOUT_MS = 8000;
@@ -30,6 +32,11 @@ export interface Competitor {
 export interface Leaderboard extends Tournament {
 	major: boolean;
 	competitors: Competitor[];
+}
+
+export interface Fetched<T> {
+	data: T;
+	upstreamCache: string | null;
 }
 
 export class EspnError extends Error {
@@ -232,13 +239,19 @@ export function parseLeaderboard(data: unknown): Leaderboard | null {
 	};
 }
 
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJson(
+	url: string,
+	cacheTtl = LIVE_TTL_SECONDS,
+): Promise<Fetched<unknown>> {
 	let response: Response;
 	try {
 		response = await fetch(url, {
 			headers: { accept: "application/json" },
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-			cf: { cacheEverything: true, cacheTtl: CACHE_TTL_SECONDS },
+			cf: {
+				cacheEverything: true,
+				cacheTtlByStatus: { "200-299": cacheTtl, "300-599": 0 },
+			},
 		});
 	} catch (error) {
 		throw new EspnError(`ESPN request failed: ${(error as Error).message}`);
@@ -246,23 +259,29 @@ async function fetchJson(url: string): Promise<unknown> {
 	if (!response.ok) {
 		throw new EspnError(`ESPN responded ${response.status}`);
 	}
+	const upstreamCache = response.headers.get("cf-cache-status");
 	try {
-		return await response.json();
+		return { data: await response.json(), upstreamCache };
 	} catch {
 		throw new EspnError("ESPN returned invalid JSON");
 	}
 }
 
-export async function getTournaments(): Promise<Tournament[]> {
-	return parseScoreboard(await fetchJson(SCOREBOARD_URL));
+export async function getTournaments(): Promise<Fetched<Tournament[]>> {
+	const { data, upstreamCache } = await fetchJson(SCOREBOARD_URL);
+	return { data: parseScoreboard(data), upstreamCache };
 }
 
-export async function getSeason(season: number): Promise<Tournament[]> {
-	if (season < FIRST_SEASON) return [];
-	const tournaments = parseSeason(
-		await fetchJson(`${SCOREBOARD_URL}?dates=${season}0101`),
-		season,
+export async function getSeason(
+	season: number,
+): Promise<Fetched<Tournament[]>> {
+	if (season < FIRST_SEASON) return { data: [], upstreamCache: null };
+	const settled = season < new Date().getUTCFullYear();
+	const calendar = await fetchJson(
+		`${SCOREBOARD_URL}?dates=${season}0101`,
+		settled ? SETTLED_TTL_SECONDS : LIVE_TTL_SECONDS,
 	);
+	const tournaments = parseSeason(calendar.data, season);
 	const first = tournaments[0];
 	const last = tournaments.at(-1);
 	const now = Date.now();
@@ -271,12 +290,24 @@ export async function getSeason(season: number): Promise<Tournament[]> {
 		last !== undefined &&
 		now >= Date.parse(first.startDate) - 7 * DAY_MS &&
 		now <= Date.parse(last.endDate) + 7 * DAY_MS;
-	if (!seasonIsCurrent) return tournaments;
-	const live = new Map((await getTournaments()).map((t) => [t.id, t]));
-	return tournaments.map((t) => live.get(t.id) ?? t);
+	if (!seasonIsCurrent) {
+		return { data: tournaments, upstreamCache: calendar.upstreamCache };
+	}
+	const live = await getTournaments();
+	const byId = new Map(live.data.map((t) => [t.id, t]));
+	return {
+		data: tournaments.map((t) => byId.get(t.id) ?? t),
+		upstreamCache:
+			[calendar.upstreamCache, live.upstreamCache]
+				.filter((s) => s !== null)
+				.join(", ") || null,
+	};
 }
 
-export async function getLeaderboard(id: string): Promise<Leaderboard | null> {
+export async function getLeaderboard(
+	id: string,
+): Promise<Fetched<Leaderboard | null>> {
 	const url = `${LEADERBOARD_URL}?league=pga&event=${encodeURIComponent(id)}`;
-	return parseLeaderboard(await fetchJson(url));
+	const { data, upstreamCache } = await fetchJson(url, LEADERBOARD_TTL_SECONDS);
+	return { data: parseLeaderboard(data), upstreamCache };
 }

@@ -4,7 +4,9 @@ Live PGA Tour leaderboards as JSON. Walker reads ESPN's public golf feeds, resha
 
 ## Endpoints
 
-### `GET /tournaments`
+Base URL: `https://walker.cherryroad.workers.dev`. The API lives under `/v1`; `GET /` and `GET /v1` list the endpoints. Responses are bare JSON. The unversioned paths from before (`/tournaments`, `/tournaments/:id`) redirect to `/v1` with a `308`.
+
+### `GET /v1/tournaments`
 
 This week's PGA Tour events.
 
@@ -28,17 +30,17 @@ Query parameters, which can be combined:
 - `status=scheduled|in_progress|final` keeps only events with that status.
 
 ```sh
-curl "https://walker.cherryroad.workers.dev/tournaments?season=2025&status=final"
+curl "https://walker.cherryroad.workers.dev/v1/tournaments?season=2025&status=final"
 ```
 
 Notes on season listings:
 
-- Ids work with `GET /tournaments/:id`. Match play and team cups, such as the Ryder Cup, return `501` there.
+- Ids work with `GET /v1/tournaments/:id`. Match play and team cups, such as the Ryder Cup, return `501` there.
 - Listings follow ESPN's schedule, which can include exhibitions, placeholders and Q-School.
 - This week's events carry their live status and dates. Other events take their status from their dates, and their dates come from ESPN's schedule, which can differ by a few hours from the event's own.
 - Season data goes back to 2001. A few old events have broken data upstream; for example, the 2003 Honda Classic (`123`) shows every score as `"E"`.
 
-### `GET /tournaments/:id`
+### `GET /v1/tournaments/:id`
 
 One event's leaderboard, in leaderboard order. Ids are ESPN event ids, so past events work too. A scheduled event returns an empty `competitors` list until the field is posted. Team events, such as the Zurich Classic, list each team as one competitor named "A. Player / B. Player".
 
@@ -72,7 +74,26 @@ One event's leaderboard, in leaderboard order. Ids are ESPN event ids, so past e
 
 Errors are JSON: `{ "error": "..." }`. An invalid `season` or `status` returns `400`. An unknown tournament returns `404`. Formats Walker can't represent as a leaderboard, such as the Presidents Cup's match play, return `501`. If ESPN is down or changes its format, Walker returns `502`.
 
-Responses from ESPN are cached at the edge for 60 seconds.
+Error responses are never cached (`Cache-Control: no-store`).
+
+## Using Walker from a browser or app
+
+**CORS.** Any origin can call Walker from browser JavaScript. Requests need no credentials or API key.
+
+**Caching.** Every successful response has an `ETag` and a `Cache-Control` max-age that depends on how fast the data changes:
+
+| Response | `max-age` |
+|---|---|
+| Leaderboard, `in_progress` | 30 seconds |
+| Leaderboard, `scheduled` | 5 minutes |
+| Leaderboard, `final` | 1 day |
+| This week's events, or a season still in play | 1 minute |
+| A finished season | 1 day |
+| The endpoint index (`/`, `/v1`) | 1 day |
+
+Browsers handle this on their own. Other clients can send the last `ETag` back as `If-None-Match` and get an empty `304 Not Modified` when nothing has changed. Walker refreshes leaderboards from ESPN at most every 30 seconds, so polling faster than that gets nothing new.
+
+**Upstream.** Walker caches ESPN's responses at the edge: leaderboards for 30 seconds, listings for 60, and seasons from previous years for a day. ESPN errors are never cached. The `X-Upstream-Cache` header is a debugging aid that carries Cloudflare's cache status for each ESPN fetch behind the response (`HIT`, `MISS`, `EXPIRED`), comma-separated when there were two, as for a season in play. It is absent when Cloudflare reports nothing.
 
 ## Running locally
 
