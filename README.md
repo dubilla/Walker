@@ -4,7 +4,7 @@ Live PGA Tour leaderboards as JSON. Walker reads ESPN's public golf feeds, resha
 
 ## Endpoints
 
-Base URL: `https://walker.cherryroad.workers.dev`. The API lives under `/v1`; `GET /` and `GET /v1` list the endpoints. Responses are bare JSON. The unversioned paths from before (`/tournaments`, `/tournaments/:id`) redirect to `/v1` with a `308`.
+Base URL: `https://caddyapi.com` (also served at `https://walker.cherryroad.workers.dev`). The API lives under `/v1`; `GET /` and `GET /v1` list the endpoints. Responses are bare JSON. The unversioned paths from before (`/tournaments`, `/tournaments/:id`) redirect to `/v1` with a `308`.
 
 ### `GET /v1/tournaments`
 
@@ -30,7 +30,7 @@ Query parameters, which can be combined:
 - `status=scheduled|in_progress|final` keeps only events with that status.
 
 ```sh
-curl "https://walker.cherryroad.workers.dev/v1/tournaments?season=2025&status=final"
+curl "https://caddyapi.com/v1/tournaments?season=2025&status=final"
 ```
 
 Notes on season listings:

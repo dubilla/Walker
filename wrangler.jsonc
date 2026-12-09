@@ -3,6 +3,8 @@
 	"name": "walker",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-01",
+	"routes": [{ "pattern": "caddyapi.com", "custom_domain": true }],
+	"workers_dev": true,
 	"observability": { "enabled": true },
 	"dev": { "port": 8788 }
 }
