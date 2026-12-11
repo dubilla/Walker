@@ -4,7 +4,7 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-01",
 	"routes": [{ "pattern": "caddyapi.com", "custom_domain": true }],
-	"workers_dev": true,
+	"workers_dev": false,
 	"observability": { "enabled": true },
 	"dev": { "port": 8788 }
 }
