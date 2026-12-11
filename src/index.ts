@@ -1,5 +1,4 @@
 import { type Context, Hono } from "hono";
-import { cors } from "hono/cors";
 import { etag, RETAINED_304_HEADERS } from "hono/etag";
 import {
 	EspnError,
@@ -44,7 +43,34 @@ const STATUSES = Object.keys({
 	final: true,
 } satisfies Record<TournamentStatus, true>);
 
-const v1 = new Hono();
+async function digest(value: string): Promise<ArrayBuffer> {
+	return crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+}
+
+async function keyMatches(given: string, expected: string): Promise<boolean> {
+	const [a, b] = await Promise.all([digest(given), digest(expected)]);
+	return crypto.subtle.timingSafeEqual(a, b);
+}
+
+const BEARER = /^Bearer +(\S+) *$/i;
+
+const v1 = new Hono<{ Bindings: Env }>();
+
+v1.use(async (c, next) => {
+	const expected = c.env?.API_KEY;
+	if (!expected) {
+		console.error("API_KEY is not configured");
+		return c.json({ error: "Internal error" }, 500);
+	}
+	const given = c.req.header("Authorization")?.match(BEARER)?.[1];
+	if (!given) {
+		return c.json({ error: "Missing API key" }, 401);
+	}
+	if (!(await keyMatches(given, expected))) {
+		return c.json({ error: "Invalid API key" }, 401);
+	}
+	await next();
+});
 
 v1.get("/tournaments", async (c) => {
 	const season = c.req.query("season");
@@ -79,16 +105,7 @@ v1.get("/tournaments/:id", async (c) => {
 	return respond(c, fetched, LEADERBOARD_MAX_AGE[fetched.data.status]);
 });
 
-const app = new Hono();
-
-app.use(
-	cors({
-		origin: "*",
-		allowMethods: ["GET", "HEAD", "OPTIONS"],
-		exposeHeaders: ["ETag", UPSTREAM_CACHE_HEADER],
-		maxAge: DAY,
-	}),
-);
+const app = new Hono<{ Bindings: Env }>();
 
 app.use(async (c, next) => {
 	await next();
@@ -99,30 +116,15 @@ app.use(
 	etag({
 		retainedHeaders: [
 			...RETAINED_304_HEADERS,
-			"access-control-allow-origin",
-			"access-control-expose-headers",
 			UPSTREAM_CACHE_HEADER.toLowerCase(),
 		],
 	}),
 );
 
-function index(c: Context) {
-	c.header("Cache-Control", `public, max-age=${DAY}`);
-	return c.json({
-		name: "Walker",
-		description: "Live PGA Tour leaderboards as JSON",
-		docs: "https://github.com/dubilla/Walker#endpoints",
-		endpoints: [
-			"/v1/tournaments",
-			"/v1/tournaments?season=YYYY",
-			"/v1/tournaments?status=scheduled|in_progress|final",
-			"/v1/tournaments/:id",
-		],
-	});
-}
-
-v1.get("/", index);
-app.get("/", index);
+app.get("/", (c) => {
+	c.header("Cache-Control", "no-store");
+	return c.json({ name: "Walker", status: "ok" });
+});
 app.route("/v1", v1);
 
 app.get("/tournaments/*", (c) => {

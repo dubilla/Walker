@@ -1,8 +1,19 @@
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index";
 import masters from "./fixtures/leaderboard-masters-2026.json";
 import scoreboard from "./fixtures/scoreboard.json";
 import season2025 from "./fixtures/season-2025.json";
+
+function request(path: string, init: RequestInit = {}, key = env.API_KEY) {
+	const headers = new Headers(init.headers);
+	headers.set("authorization", `Bearer ${key}`);
+	return app.request(path, { ...init, headers }, env);
+}
+
+function anonymous(path: string, init: RequestInit = {}) {
+	return app.request(path, init, env);
+}
 
 function stubEspn(handler: (url: URL) => Response | Promise<Response>) {
 	return vi
@@ -48,7 +59,7 @@ function liveHoustonOpen() {
 describe("GET /v1/tournaments", () => {
 	it("lists this week's events", async () => {
 		stubEspn(espn);
-		const res = await app.request("/v1/tournaments");
+		const res = await request("/v1/tournaments");
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([
 			expect.objectContaining({ id: "401850982", status: "final" }),
@@ -57,22 +68,22 @@ describe("GET /v1/tournaments", () => {
 
 	it("filters this week's events by status", async () => {
 		stubEspn(espn);
-		const final = await app.request("/v1/tournaments?status=final");
+		const final = await request("/v1/tournaments?status=final");
 		expect(await final.json()).toHaveLength(1);
-		const live = await app.request("/v1/tournaments?status=in_progress");
+		const live = await request("/v1/tournaments?status=in_progress");
 		expect(await live.json()).toEqual([]);
 	});
 
 	it("lists a past season with ids that open with /tournaments/:id", async () => {
 		const fetch = stubEspn(espn);
-		const res = await app.request("/v1/tournaments?season=2025");
+		const res = await request("/v1/tournaments?season=2025");
 		expect(res.status).toBe(200);
 		const season = (await res.json()) as { id: string; name: string }[];
 		expect(season).toHaveLength(49);
 		const masters2025 = season.find((t) => t.name === "Masters Tournament");
 		expect(masters2025?.id).toBe("401703504");
 
-		await app.request(`/v1/tournaments/${masters2025?.id}`);
+		await request(`/v1/tournaments/${masters2025?.id}`);
 		expect(String(fetch.mock.calls.at(-1)?.[0])).toContain("event=401703504");
 	});
 
@@ -83,9 +94,7 @@ describe("GET /v1/tournaments", () => {
 				? Response.json(season2025)
 				: Response.json(liveHoustonOpen()),
 		);
-		const res = await app.request(
-			"/v1/tournaments?season=2025&status=in_progress",
-		);
+		const res = await request("/v1/tournaments?season=2025&status=in_progress");
 		expect(await res.json()).toEqual([
 			{
 				id: "401703502",
@@ -104,7 +113,7 @@ describe("GET /v1/tournaments", () => {
 				? Response.json(season2025)
 				: new Response("oops", { status: 503 }),
 		);
-		const res = await app.request("/v1/tournaments?season=2025");
+		const res = await request("/v1/tournaments?season=2025");
 		expect(res.status).toBe(200);
 		expect(await res.json()).toHaveLength(49);
 		expect(fetch).toHaveBeenCalledTimes(1);
@@ -112,10 +121,10 @@ describe("GET /v1/tournaments", () => {
 
 	it("returns an empty list for a season ESPN doesn't have", async () => {
 		const fetch = stubEspn(espn);
-		const future = await app.request("/v1/tournaments?season=2099");
+		const future = await request("/v1/tournaments?season=2099");
 		expect(future.status).toBe(200);
 		expect(await future.json()).toEqual([]);
-		const early = await app.request("/v1/tournaments?season=0001");
+		const early = await request("/v1/tournaments?season=0001");
 		expect(early.status).toBe(200);
 		expect(await early.json()).toEqual([]);
 		expect(fetch).toHaveBeenCalledTimes(1);
@@ -123,31 +132,31 @@ describe("GET /v1/tournaments", () => {
 
 	it("returns 502 when the season calendar fails", async () => {
 		stubEspn(() => new Response("oops", { status: 503 }));
-		const res = await app.request("/v1/tournaments?season=2025");
+		const res = await request("/v1/tournaments?season=2025");
 		expect(res.status).toBe(502);
 	});
 
 	it("rejects an invalid season or status without calling ESPN", async () => {
 		const fetch = stubEspn(espn);
-		const badSeason = await app.request("/v1/tournaments?season=last");
+		const badSeason = await request("/v1/tournaments?season=last");
 		expect(badSeason.status).toBe(400);
 		expect(await badSeason.json()).toEqual({
 			error: "season must be a four-digit year",
 		});
-		const badStatus = await app.request("/v1/tournaments?status=done");
+		const badStatus = await request("/v1/tournaments?status=done");
 		expect(badStatus.status).toBe(400);
 		expect(await badStatus.json()).toEqual({
 			error: "status must be one of scheduled, in_progress, final",
 		});
 		for (const query of ["season=", "status="]) {
-			expect((await app.request(`/v1/tournaments?${query}`)).status).toBe(400);
+			expect((await request(`/v1/tournaments?${query}`)).status).toBe(400);
 		}
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
 	it("returns 502 when ESPN is down", async () => {
 		stubEspn(() => new Response("oops", { status: 503 }));
-		const res = await app.request("/v1/tournaments");
+		const res = await request("/v1/tournaments");
 		expect(res.status).toBe(502);
 		expect(await res.json()).toEqual({
 			error: "Upstream data source unavailable",
@@ -158,13 +167,13 @@ describe("GET /v1/tournaments", () => {
 		stubEspn(() => {
 			throw new TypeError("network down");
 		});
-		const res = await app.request("/v1/tournaments");
+		const res = await request("/v1/tournaments");
 		expect(res.status).toBe(502);
 	});
 
 	it("returns 502 when ESPN changes shape", async () => {
 		stubEspn(() => Response.json({ events: [{ id: 1 }] }));
-		const res = await app.request("/v1/tournaments");
+		const res = await request("/v1/tournaments");
 		expect(res.status).toBe(502);
 	});
 });
@@ -172,7 +181,7 @@ describe("GET /v1/tournaments", () => {
 describe("GET /v1/tournaments/:id", () => {
 	it("returns the leaderboard for an event", async () => {
 		const fetch = stubEspn(espn);
-		const res = await app.request("/v1/tournaments/401811941");
+		const res = await request("/v1/tournaments/401811941");
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as {
 			name: string;
@@ -185,7 +194,7 @@ describe("GET /v1/tournaments/:id", () => {
 
 	it("returns 404 for an unknown event", async () => {
 		stubEspn(espn);
-		const res = await app.request("/v1/tournaments/5000");
+		const res = await request("/v1/tournaments/5000");
 		expect(res.status).toBe(404);
 		expect(await res.json()).toEqual({ error: "Tournament 5000 not found" });
 	});
@@ -194,7 +203,7 @@ describe("GET /v1/tournaments/:id", () => {
 		stubEspn(() =>
 			Response.json({ events: [{ id: "401824815", competitions: [[]] }] }),
 		);
-		const res = await app.request("/v1/tournaments/401824815");
+		const res = await request("/v1/tournaments/401824815");
 		expect(res.status).toBe(501);
 		expect(await res.json()).toEqual({
 			error: "Tournament format not supported",
@@ -203,14 +212,14 @@ describe("GET /v1/tournaments/:id", () => {
 
 	it("returns 404 without calling ESPN for a malformed id", async () => {
 		const fetch = stubEspn(espn);
-		const res = await app.request("/v1/tournaments/abc");
+		const res = await request("/v1/tournaments/abc");
 		expect(res.status).toBe(404);
 		expect(fetch).not.toHaveBeenCalled();
 	});
 });
 
 it("returns JSON 404 for unknown routes", async () => {
-	const res = await app.request("/nope");
+	const res = await request("/nope");
 	expect(res.status).toBe(404);
 	expect(await res.json()).toEqual({ error: "Not found" });
 });
@@ -218,62 +227,106 @@ it("returns JSON 404 for unknown routes", async () => {
 describe("unversioned routes", () => {
 	it("redirect to /v1 with the query string", async () => {
 		const fetch = stubEspn(espn);
-		const list = await app.request("/tournaments?season=2025&status=final");
+		const list = await request("/tournaments?season=2025&status=final");
 		expect(list.status).toBe(308);
 		expect(list.headers.get("location")).toBe(
 			"/v1/tournaments?season=2025&status=final",
 		);
-		const one = await app.request("/tournaments/401811941");
+		const one = await request("/tournaments/401811941");
 		expect(one.status).toBe(308);
 		expect(one.headers.get("location")).toBe("/v1/tournaments/401811941");
 		expect(fetch).not.toHaveBeenCalled();
 	});
 });
 
-describe("CORS", () => {
-	it("allows any origin to read responses", async () => {
-		stubEspn(espn);
-		const res = await app.request("/v1/tournaments/401811941", {
-			headers: { origin: "https://example.com" },
-		});
-		expect(res.headers.get("access-control-allow-origin")).toBe("*");
-		expect(res.headers.get("access-control-expose-headers")).toContain("ETag");
+describe("API key", () => {
+	it("rejects /v1 requests without a key", async () => {
+		const fetch = stubEspn(espn);
+		for (const path of ["/v1/tournaments", "/v1/tournaments/401811941"]) {
+			const res = await anonymous(path);
+			expect(res.status).toBe(401);
+			expect(res.headers.get("cache-control")).toBe("no-store");
+			expect(await res.json()).toEqual({ error: "Missing API key" });
+		}
+		expect(fetch).not.toHaveBeenCalled();
 	});
 
-	it("answers preflight requests", async () => {
-		const res = await app.request("/v1/tournaments", {
-			method: "OPTIONS",
-			headers: {
-				origin: "https://example.com",
-				"access-control-request-method": "GET",
-			},
+	it("rejects a key sent outside a Bearer header", async () => {
+		const res = await anonymous("/v1/tournaments", {
+			headers: { authorization: `Basic ${env.API_KEY}` },
 		});
-		expect(res.status).toBe(204);
-		expect(res.headers.get("access-control-allow-origin")).toBe("*");
-		expect(res.headers.get("access-control-allow-methods")).toContain("GET");
+		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({ error: "Missing API key" });
+	});
+
+	it("rejects a wrong key", async () => {
+		const fetch = stubEspn(espn);
+		for (const key of ["wrong", `${env.API_KEY}x`, env.API_KEY.slice(1)]) {
+			const res = await request("/v1/tournaments", {}, key);
+			expect(res.status).toBe(401);
+			expect(res.headers.get("cache-control")).toBe("no-store");
+			expect(await res.json()).toEqual({ error: "Invalid API key" });
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("serves /v1 with the right key", async () => {
+		stubEspn(espn);
+		const res = await request("/v1/tournaments");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("etag")).toMatch(/^".+"$/);
+		expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+	});
+
+	it("rejects unknown /v1 routes without a key", async () => {
+		const res = await anonymous("/v1/nope");
+		expect(res.status).toBe(401);
+	});
+
+	it("fails closed when no key is configured", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const res = await app.request(
+			"/v1/tournaments",
+			{ headers: { authorization: "Bearer anything" } },
+			{ ...env, API_KEY: "" },
+		);
+		expect(res.status).toBe(500);
+	});
+
+	it("leaves the health check open", async () => {
+		const res = await anonymous("/");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ name: "Walker", status: "ok" });
+	});
+
+	it("sends no CORS headers", async () => {
+		stubEspn(espn);
+		const res = await request("/v1/tournaments", {
+			headers: { origin: "https://example.com" },
+		});
+		expect(res.headers.get("access-control-allow-origin")).toBeNull();
 	});
 });
 
 describe("HTTP caching", () => {
 	it("returns 304 when the ETag still matches", async () => {
 		stubEspn(espn);
-		const first = await app.request("/v1/tournaments/401811941");
+		const first = await request("/v1/tournaments/401811941");
 		const tag = first.headers.get("etag");
 		expect(tag).toMatch(/^".+"$/);
 
-		const again = await app.request("/v1/tournaments/401811941", {
-			headers: { "if-none-match": tag ?? "", origin: "https://example.com" },
+		const again = await request("/v1/tournaments/401811941", {
+			headers: { "if-none-match": tag ?? "" },
 		});
 		expect(again.status).toBe(304);
 		expect(await again.text()).toBe("");
 		expect(again.headers.get("etag")).toBe(tag);
 		expect(again.headers.get("cache-control")).toBe("public, max-age=86400");
-		expect(again.headers.get("access-control-allow-origin")).toBe("*");
 	});
 
 	it("returns 200 when the ETag has changed", async () => {
 		stubEspn(espn);
-		const res = await app.request("/v1/tournaments/401811941", {
+		const res = await request("/v1/tournaments/401811941", {
 			headers: { "if-none-match": '"stale"' },
 		});
 		expect(res.status).toBe(200);
@@ -289,20 +342,20 @@ describe("HTTP caching", () => {
 		if (!event) throw new Error("fixture has no event");
 		event.status.type.state = state;
 		stubEspn(() => Response.json(data));
-		const res = await app.request("/v1/tournaments/401811941");
+		const res = await request("/v1/tournaments/401811941");
 		expect(res.headers.get("cache-control")).toBe(expected);
 	});
 
 	it("caches this week's events for a minute", async () => {
 		stubEspn(espn);
-		const res = await app.request("/v1/tournaments");
+		const res = await request("/v1/tournaments");
 		expect(res.headers.get("cache-control")).toBe("public, max-age=60");
 	});
 
 	it("caches a finished season for a day, including from the edge", async () => {
 		vi.useFakeTimers({ now: new Date("2026-12-06T12:00Z") });
 		const fetch = stubEspn(espn);
-		const res = await app.request("/v1/tournaments?season=2025");
+		const res = await request("/v1/tournaments?season=2025");
 		expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
 		const init = fetch.mock.calls[0]?.[1] as RequestInit & {
 			cf: { cacheTtlByStatus: Record<string, number> };
@@ -320,25 +373,23 @@ describe("HTTP caching", () => {
 				? Response.json(season2025)
 				: Response.json(liveHoustonOpen()),
 		);
-		const res = await app.request("/v1/tournaments?season=2025");
+		const res = await request("/v1/tournaments?season=2025");
 		expect(res.headers.get("cache-control")).toBe("public, max-age=60");
 		const init = fetch.mock.calls[0]?.[1] as RequestInit & {
 			cf: { cacheTtlByStatus: Record<string, number> };
 		};
 		expect(init.cf.cacheTtlByStatus["200-299"]).toBe(60);
-		const finalOnly = await app.request(
-			"/v1/tournaments?season=2025&status=final",
-		);
+		const finalOnly = await request("/v1/tournaments?season=2025&status=final");
 		expect(finalOnly.headers.get("cache-control")).toBe("public, max-age=60");
 	});
 
 	it("never caches errors", async () => {
 		stubEspn(() => new Response("oops", { status: 503 }));
-		const down = await app.request("/v1/tournaments");
+		const down = await request("/v1/tournaments");
 		expect(down.headers.get("cache-control")).toBe("no-store");
-		const missing = await app.request("/v1/tournaments/abc");
+		const missing = await request("/v1/tournaments/abc");
 		expect(missing.headers.get("cache-control")).toBe("no-store");
-		const bad = await app.request("/v1/tournaments?season=last");
+		const bad = await request("/v1/tournaments?season=last");
 		expect(bad.headers.get("cache-control")).toBe("no-store");
 	});
 
@@ -353,7 +404,7 @@ describe("HTTP caching", () => {
 				headers: { "cf-cache-status": status },
 			});
 		});
-		const res = await app.request("/v1/tournaments?season=2025");
+		const res = await request("/v1/tournaments?season=2025");
 		expect(res.headers.get("x-upstream-cache")).toBe("HIT, MISS");
 	});
 
@@ -364,8 +415,8 @@ describe("HTTP caching", () => {
 					headers: { "cf-cache-status": "HIT" },
 				}),
 		);
-		const first = await app.request("/v1/tournaments/401811941");
-		const res = await app.request("/v1/tournaments/401811941", {
+		const first = await request("/v1/tournaments/401811941");
+		const res = await request("/v1/tournaments/401811941", {
 			headers: { "if-none-match": `W/${first.headers.get("etag")}` },
 		});
 		expect(res.status).toBe(304);
@@ -374,36 +425,18 @@ describe("HTTP caching", () => {
 
 	it("answers HEAD on /v1 and on the old paths", async () => {
 		stubEspn(espn);
-		const head = await app.request("/v1/tournaments/401811941", {
+		const head = await request("/v1/tournaments/401811941", {
 			method: "HEAD",
 		});
 		expect(head.status).toBe(200);
 		expect(head.headers.get("cache-control")).toBe("public, max-age=86400");
-		const old = await app.request("/tournaments", { method: "HEAD" });
+		const old = await request("/tournaments", { method: "HEAD" });
 		expect(old.status).toBe(308);
 	});
 
-	it("caches preflights for a day", async () => {
-		const res = await app.request("/v1/tournaments", {
-			method: "OPTIONS",
-			headers: {
-				origin: "https://example.com",
-				"access-control-request-method": "GET",
-				"access-control-request-headers": "if-none-match",
-			},
-		});
-		expect(res.headers.get("access-control-max-age")).toBe("86400");
-		expect(res.headers.get("access-control-allow-headers")).toContain(
-			"if-none-match",
-		);
-	});
-
-	it("serves the index at / and /v1", async () => {
-		for (const path of ["/", "/v1"]) {
-			const res = await app.request(path);
-			expect(res.status).toBe(200);
-			expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
-		}
+	it("never caches the health check", async () => {
+		const res = await anonymous("/");
+		expect(res.headers.get("cache-control")).toBe("no-store");
 	});
 
 	it("reports ESPN's edge cache status", async () => {
@@ -413,7 +446,7 @@ describe("HTTP caching", () => {
 					headers: { "cf-cache-status": "HIT" },
 				}),
 		);
-		const res = await app.request("/v1/tournaments/401811941");
+		const res = await request("/v1/tournaments/401811941");
 		expect(res.headers.get("x-upstream-cache")).toBe("HIT");
 	});
 });

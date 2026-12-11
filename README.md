@@ -4,7 +4,17 @@ Live PGA Tour leaderboards as JSON. Walker reads ESPN's public golf feeds, resha
 
 ## Endpoints
 
-Base URL: `https://caddyapi.com` (also served at `https://walker.cherryroad.workers.dev`). The API lives under `/v1`; `GET /` and `GET /v1` list the endpoints. Responses are bare JSON. The unversioned paths from before (`/tournaments`, `/tournaments/:id`) redirect to `/v1` with a `308`.
+Base URL: `https://caddyapi.com`. The API lives under `/v1` and needs an API key (see [Authentication](#authentication)). `GET /` is an open health check. Responses are bare JSON. The unversioned paths from before (`/tournaments`, `/tournaments/:id`) redirect to `/v1` with a `308`.
+
+### Authentication
+
+Every `/v1` request needs the API key as a Bearer token:
+
+```sh
+curl -H "Authorization: Bearer $WALKER_API_KEY" https://caddyapi.com/v1/tournaments
+```
+
+A missing or wrong key returns `401`. Walker is for server-side clients only: keep the key out of browser code. Walker sends no CORS headers, so browsers can't call it directly.
 
 ### `GET /v1/tournaments`
 
@@ -30,7 +40,8 @@ Query parameters, which can be combined:
 - `status=scheduled|in_progress|final` keeps only events with that status.
 
 ```sh
-curl "https://caddyapi.com/v1/tournaments?season=2025&status=final"
+curl -H "Authorization: Bearer $WALKER_API_KEY" \
+  "https://caddyapi.com/v1/tournaments?season=2025&status=final"
 ```
 
 Notes on season listings:
@@ -72,13 +83,11 @@ One event's leaderboard, in leaderboard order. Ids are ESPN event ids, so past e
 
 ### Errors
 
-Errors are JSON: `{ "error": "..." }`. An invalid `season` or `status` returns `400`. An unknown tournament returns `404`. Formats Walker can't represent as a leaderboard, such as the Presidents Cup's match play, return `501`. If ESPN is down or changes its format, Walker returns `502`.
+Errors are JSON: `{ "error": "..." }`. A missing or wrong API key returns `401`. An invalid `season` or `status` returns `400`. An unknown tournament returns `404`. Formats Walker can't represent as a leaderboard, such as the Presidents Cup's match play, return `501`. If ESPN is down or changes its format, Walker returns `502`.
 
 Error responses are never cached (`Cache-Control: no-store`).
 
-## Using Walker from a browser or app
-
-**CORS.** Any origin can call Walker from browser JavaScript. Requests need no credentials or API key.
+## Using Walker from an app
 
 **Caching.** Every successful response has an `ETag` and a `Cache-Control` max-age that depends on how fast the data changes:
 
@@ -89,9 +98,8 @@ Error responses are never cached (`Cache-Control: no-store`).
 | Leaderboard, `final` | 1 day |
 | This week's events, or a season still in play | 1 minute |
 | A finished season | 1 day |
-| The endpoint index (`/`, `/v1`) | 1 day |
 
-Browsers handle this on their own. Other clients can send the last `ETag` back as `If-None-Match` and get an empty `304 Not Modified` when nothing has changed. Walker refreshes leaderboards from ESPN at most every 30 seconds, so polling faster than that gets nothing new.
+Clients can send the last `ETag` back as `If-None-Match` and get an empty `304 Not Modified` when nothing has changed. Walker refreshes leaderboards from ESPN at most every 30 seconds, so polling faster than that gets nothing new.
 
 **Upstream.** Walker caches ESPN's responses at the edge: leaderboards for 30 seconds, listings for 60, and seasons from previous years for a day. ESPN errors are never cached. The `X-Upstream-Cache` header is a debugging aid that carries Cloudflare's cache status for each ESPN fetch behind the response (`HIT`, `MISS`, `EXPIRED`), comma-separated when there were two, as for a season in play. It is absent when Cloudflare reports nothing.
 
@@ -101,8 +109,11 @@ Requires Node 24+.
 
 ```sh
 npm install
+echo "API_KEY=$(openssl rand -hex 32)" > .dev.vars   # gitignored
 npm run dev        # http://localhost:8788, logs to logs/dev.log
 ```
+
+`wrangler dev` reads the key from `.dev.vars`. Tests set their own key in `vitest.config.ts`.
 
 ```sh
 npm run typecheck
@@ -113,3 +124,5 @@ npm test           # Vitest in the Workers runtime, against recorded fixtures
 ## Deploying
 
 Pushes to `main` deploy via GitHub Actions. The repo needs `CLOUDFLARE_API_TOKEN` (from the "Edit Cloudflare Workers" token template) and `CLOUDFLARE_ACCOUNT_ID` secrets. To deploy by hand, run `npx wrangler login` and then `npm run deploy`.
+
+The API key is a Worker secret. Set or rotate it with `npx wrangler secret put API_KEY`. Without it, every `/v1` request returns `500`.
