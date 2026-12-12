@@ -239,6 +239,38 @@ describe("unversioned routes", () => {
 	});
 });
 
+describe("trailing slashes", () => {
+	it("redirect to the slashless path with the query string", async () => {
+		const fetch = stubEspn(espn);
+		for (const [path, location] of [
+			["/v1/", "/v1"],
+			[
+				"/v1/tournaments/?season=2025&status=final",
+				"/v1/tournaments?season=2025&status=final",
+			],
+			["/v1/tournaments/401811941/", "/v1/tournaments/401811941"],
+			["/tournaments/401811941//", "/tournaments/401811941"],
+		] as const) {
+			const res = await anonymous(path);
+			expect(res.status).toBe(308);
+			expect(res.headers.get("location")).toBe(location);
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("redirect HEAD requests too", async () => {
+		const res = await anonymous("/v1/tournaments/", { method: "HEAD" });
+		expect(res.status).toBe(308);
+		expect(res.headers.get("location")).toBe("/v1/tournaments");
+	});
+
+	it("leave the health check alone", async () => {
+		const res = await anonymous("/");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ name: "Walker", status: "ok" });
+	});
+});
+
 describe("API key", () => {
 	it("rejects /v1 requests without a key", async () => {
 		const fetch = stubEspn(espn);
