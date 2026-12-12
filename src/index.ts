@@ -108,6 +108,13 @@ v1.get("/tournaments/:id", async (c) => {
 const app = new Hono<{ Bindings: Env }>();
 
 app.use(async (c, next) => {
+	const url = new URL(c.req.url);
+	if (url.pathname === "/" || !url.pathname.endsWith("/")) return next();
+	const path = url.pathname.replace(/\/+$/, "") || "/";
+	return c.redirect(`${path}${url.search}`, 308);
+});
+
+app.use(async (c, next) => {
 	await next();
 	if (c.res.status >= 400) c.res.headers.set("Cache-Control", "no-store");
 });
